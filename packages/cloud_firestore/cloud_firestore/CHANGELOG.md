@@ -1,3 +1,7 @@
+## Unreleased (Trax fork)
+
+ - **FIX**(firestore,android): chunk large query snapshots across bounded platform-channel envelopes.
+
 ## 7.2.0
 
  - **REFACTOR**(firestore,apple): migrate iOS/macOS plugin implementation to Swift ([#18607](https://github.com/firebase/flutterfire/issues/18607)). ([899ff091](https://github.com/firebase/flutterfire/commit/899ff091c3c7fe93668ba6d464042250eb4acb50))
