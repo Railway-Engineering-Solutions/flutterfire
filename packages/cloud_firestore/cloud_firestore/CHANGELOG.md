@@ -1,3 +1,7 @@
+## Unreleased (Trax fork)
+
+ - **FIX**(firestore,android): chunk large query snapshots across bounded platform-channel envelopes.
+
 ## 7.3.0
 
  - **FIX**(cloud_firestore): encode DocumentReference values in query cursors ([#19054](https://github.com/firebase/flutterfire/issues/19054)). ([b8108d67](https://github.com/firebase/flutterfire/commit/b8108d6740690e8d09ccfbf7b1ea6c69a97dd7a9))

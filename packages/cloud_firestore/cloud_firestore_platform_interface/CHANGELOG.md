@@ -1,3 +1,7 @@
+## Unreleased (Trax fork)
+
+ - **FIX**(firestore,android): reassemble chunked query snapshots into one logical snapshot.
+
 ## 8.3.0
 
  - **FIX**(cloud_firestore,apple): speed up Swift query snapshot encoding ([#18995](https://github.com/firebase/flutterfire/issues/18995)). ([ef580d77](https://github.com/firebase/flutterfire/commit/ef580d770d341e2b77d1c8ee45d0ed630d9a6371))
