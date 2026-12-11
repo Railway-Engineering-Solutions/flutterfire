@@ -203,10 +203,8 @@ class MethodChannelQuery extends QueryPlatform {
           listenSource,
         );
 
-    // Android may split a large snapshot into bounded chunk envelopes (see
-    // QuerySnapshotChunkAssembler); other platforms emit InternalQuerySnapshot
-    // directly. The assembler is scoped to this listen, so cancelling drops
-    // any partial snapshot with it.
+    // Android chunks large snapshots. Windows sends ordered paths plus
+    // changes. Keep the assembler and its cache local to this subscription.
     final snapshotAssembler = QuerySnapshotChunkAssembler();
 
     yield* MethodChannelFirebaseFirestore.querySnapshotChannel(observerId)

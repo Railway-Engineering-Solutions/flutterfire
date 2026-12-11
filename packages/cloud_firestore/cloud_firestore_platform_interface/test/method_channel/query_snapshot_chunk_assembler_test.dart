@@ -8,6 +8,99 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('Windows query deltas', () {
+    const codec = StandardMethodCodec(PigeonCodec());
+    final first = _document('projects/one/assets/a', 1);
+    final second = _document('projects/two/assets/a', 2);
+    late QuerySnapshotChunkAssembler assembler;
+    setUp(() => assembler = QuerySnapshotChunkAssembler());
+
+    InternalQuerySnapshot emit(
+      int id,
+      List<String> paths,
+      List<int> flags,
+      List<InternalDocumentChange> changes,
+    ) {
+      final events = [
+        querySnapshotChunkStart(
+            snapshotId: id,
+            documentCount: paths.length,
+            documentChangeCount: changes.length,
+            metadata: _metadata(isFromCache: false),
+          )
+          ..['documentPaths'] = paths
+          ..['documentFlags'] = Uint8List.fromList(flags),
+        for (final change in changes)
+          querySnapshotDocumentChangeChunk(id, [change]),
+      ];
+      for (final event in events) {
+        final wire = codec.encodeSuccessEnvelope(event);
+        expect(assembler.add(codec.decodeEnvelope(wire)), isNull);
+      }
+      return assembler.add(querySnapshotChunkEnd(id))!;
+    }
+
+    test(
+      'uses full paths, preserves order, metadata, removals and old snapshots',
+      () {
+        final initial = emit(1, [first.path, second.path], [2, 2], [
+          _change(first, 0),
+          _change(second, 1),
+        ]);
+        expect(initial.documents, [first, second]);
+        final updated = _document(second.path, 3);
+        final move = InternalDocumentChange(
+          type: DocumentChangeType.modified,
+          document: updated,
+          oldIndex: 1,
+          newIndex: 0,
+        );
+        final next = emit(2, [second.path, first.path], [2, 1], [move]);
+        expect(next.documentChanges, [move]);
+        expect(next.documents.first, updated);
+        expect(next.documents.last!.data, first.data);
+        expect(next.documents.last!.metadata.hasPendingWrites, isTrue);
+        expect(next.documents.last!.metadata.isFromCache, isFalse);
+        final metadataOnly = emit(3, [second.path, first.path], [0, 0], []);
+        expect(metadataOnly.documentChanges, isEmpty);
+        expect(metadataOnly.documents.last!.metadata.hasPendingWrites, isFalse);
+        expect(metadataOnly.documents.first!.metadata.isFromCache, isFalse);
+        final removal = InternalDocumentChange(
+          type: DocumentChangeType.removed,
+          document: updated,
+          oldIndex: 0,
+          newIndex: -1,
+        );
+        final last = emit(4, [first.path], [2], [removal]);
+        expect(last.documents, [first]);
+        expect(last.documentChanges, [removal]);
+        expect(initial.documents, [first, second]);
+        expect(() => emit(5, [second.path], [2], []), throwsStateError);
+      },
+    );
+
+    test('empty results, reset and cancellation cannot leak previous data', () {
+      expect(emit(1, [], [], []).documents, isEmpty);
+      emit(2, [first.path], [2], [_change(first, 0)]);
+      assembler.reset();
+      expect(() => emit(3, [first.path], [2], []), throwsStateError);
+      assembler = QuerySnapshotChunkAssembler();
+      expect(() => emit(4, [first.path], [2], []), throwsStateError);
+    });
+
+    test('rejects mismatched metadata and duplicate paths', () {
+      expect(
+        () => emit(1, [first.path], [], [_change(first, 0)]),
+        throwsStateError,
+      );
+      assembler.reset();
+      expect(
+        () => emit(2, [first.path, first.path], [2, 2], [_change(first, 0)]),
+        throwsStateError,
+      );
+    });
+  });
+
   group('QuerySnapshotChunkAssembler', () {
     test('passes through the existing platform snapshot message', () {
       final assembler = QuerySnapshotChunkAssembler();
