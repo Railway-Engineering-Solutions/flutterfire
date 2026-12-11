@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "cloud_firestore_plugin.h"
+#include "query_snapshot_transport.h"
 #include "firebase/app.h"
 #include "firebase/firestore.h"
 #include "firebase/firestore/field_path.h"
@@ -42,7 +43,10 @@ void cloud_firestore_windows::FirestoreCodec::WriteValue(
   if (std::holds_alternative<CustomEncodableValue>(value)) {
     const CustomEncodableValue& custom_value =
         std::get<CustomEncodableValue>(value);
-    if (custom_value.type() == typeid(Timestamp)) {
+    if (custom_value.type() == typeid(SharedQueryValue)) {
+      // Re-enter the Pigeon serializer with the original typed value.
+      WriteValue(*std::any_cast<const SharedQueryValue&>(custom_value), stream);
+    } else if (custom_value.type() == typeid(Timestamp)) {
       const Timestamp& timestamp = std::any_cast<Timestamp>(custom_value);
       stream->WriteByte(DATA_TYPE_TIMESTAMP);
       stream->WriteInt64(timestamp.seconds());

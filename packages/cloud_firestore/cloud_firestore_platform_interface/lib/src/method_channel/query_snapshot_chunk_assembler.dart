@@ -2,6 +2,8 @@
 // for details. All rights reserved. Use of this source code is governed by a
 // BSD-style license that can be found in the LICENSE file.
 
+import 'dart:typed_data';
+
 import '../pigeon/messages.pigeon.dart';
 
 // These map keys and chunk kinds are mirrored by QuerySnapshotsStreamHandler
@@ -20,8 +22,9 @@ const int _documentsKind = 1;
 const int _documentChangesKind = 2;
 const int _endKind = 3;
 
-/// Reassembles the bounded Android transport messages for one logical query
-/// snapshot.
+/// Reassembles Android chunks and Windows listener deltas for one query.
+/// On Windows only changes carry data. The ordered paths and metadata come
+/// from the SDK's full snapshot, including metadata-only transitions.
 ///
 /// Other platforms still emit [InternalQuerySnapshot] directly, which is
 /// passed through unchanged. A chunked snapshot is returned only after its end
@@ -29,6 +32,7 @@ const int _endKind = 3;
 /// stream's atomic snapshot contract.
 class QuerySnapshotChunkAssembler {
   _ActiveQuerySnapshot? _active;
+  Map<String, InternalDocumentSnapshot> _previous = const {};
 
   /// Adds one decoded event-channel [message].
   ///
@@ -71,6 +75,7 @@ class QuerySnapshotChunkAssembler {
   /// Abandons an interrupted snapshot after cancellation or a stream error.
   void reset() {
     _active = null;
+    _previous = const {};
   }
 
   void _start(Map<Object?, Object?> message, int snapshotId) {
@@ -90,7 +95,19 @@ class QuerySnapshotChunkAssembler {
       throw StateError('Query snapshot start is missing metadata.');
     }
 
+    final paths = message['documentPaths'];
+    final flags = message['documentFlags'];
+    if ((paths != null || flags != null) &&
+        (paths is! List<Object?> ||
+            paths.length != documentCount ||
+            flags is! Uint8List ||
+            flags.length != documentCount)) {
+      throw StateError('Invalid Windows query document index.');
+    }
+
     _active = _ActiveQuerySnapshot(
+      paths: (paths as List<Object?>?)?.cast<String>(),
+      flags: flags as Uint8List?,
       id: snapshotId,
       expectedDocumentCount: documentCount,
       expectedDocumentChangeCount: documentChangeCount,
@@ -130,6 +147,9 @@ class QuerySnapshotChunkAssembler {
     final active = _requireActive(snapshotId);
     _active = null;
 
+    if (active.paths != null) {
+      _assembleDelta(active);
+    }
     if (active.documents.length != active.expectedDocumentCount ||
         active.documentChanges.length != active.expectedDocumentChangeCount) {
       throw StateError(
@@ -145,6 +165,49 @@ class QuerySnapshotChunkAssembler {
       documentChanges: active.documentChanges,
       metadata: active.metadata,
     );
+  }
+
+  void _assembleDelta(_ActiveQuerySnapshot active) {
+    if (active.documents.isNotEmpty ||
+        active.documentChanges.length != active.expectedDocumentChangeCount) {
+      throw StateError('Incomplete or mixed Windows query snapshot.');
+    }
+    // Index by full path: collection groups may repeat a document ID.
+    // Build a fresh map so removed documents fall out and earlier snapshots
+    // keep their data and metadata. Never publish a partial result.
+    final changes = <String, InternalDocumentSnapshot>{};
+    for (final change in active.documentChanges) {
+      if (change == null) throw StateError('Missing document change.');
+      if (change.type != DocumentChangeType.removed) {
+        changes[change.document.path] = change.document;
+      }
+    }
+    final next = <String, InternalDocumentSnapshot>{};
+    final paths = active.paths!;
+    for (var i = 0; i < paths.length; i++) {
+      final path = paths[i];
+      final flags = active.flags![i];
+      final doc = changes[path] ?? _previous[path];
+      if (doc == null || next.containsKey(path) || flags > 3) {
+        throw StateError('Inconsistent Windows query document index.');
+      }
+      final pending = flags & 1 != 0;
+      final cached = flags & 2 != 0;
+      next[path] =
+          doc.metadata.hasPendingWrites == pending &&
+              doc.metadata.isFromCache == cached
+          ? doc
+          : InternalDocumentSnapshot(
+              path: path,
+              data: doc.data,
+              metadata: InternalSnapshotMetadata(
+                hasPendingWrites: pending,
+                isFromCache: cached,
+              ),
+            );
+    }
+    active.documents.addAll(next.values);
+    _previous = next;
   }
 
   _ActiveQuerySnapshot _requireActive(int snapshotId) {
@@ -167,12 +230,16 @@ class QuerySnapshotChunkAssembler {
 class _ActiveQuerySnapshot {
   _ActiveQuerySnapshot({
     required this.id,
+    required this.paths,
+    required this.flags,
     required this.expectedDocumentCount,
     required this.expectedDocumentChangeCount,
     required this.metadata,
   });
 
   final int id;
+  final List<String>? paths;
+  final Uint8List? flags;
   final int expectedDocumentCount;
   final int expectedDocumentChangeCount;
   final InternalSnapshotMetadata metadata;

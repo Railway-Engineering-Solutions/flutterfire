@@ -20,6 +20,8 @@ list(APPEND PLUGIN_SOURCES
   "messages.g.h"
   "firestore_codec.cpp"
   "firestore_codec.h"
+  "query_snapshot_transport.h"
+  "include/cloud_firestore/query_snapshot_observer.h"
 )
 
 # Read version from pubspec.yaml
@@ -116,6 +118,7 @@ FetchContent_MakeAvailable(googletest)
 # directly into the test binary rather than using the DLL.
 add_executable(${TEST_RUNNER}
   test/cloud_firestore_plugin_test.cpp
+  test/query_snapshot_transport_test.cpp
   ${PLUGIN_SOURCES}
 )
 apply_standard_settings(${TEST_RUNNER})
