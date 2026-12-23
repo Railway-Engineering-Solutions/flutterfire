@@ -12,13 +12,13 @@
 #include <vector>
 
 #include "cloud_firestore_plugin.h"
-#include "query_snapshot_transport.h"
 #include "firebase/app.h"
 #include "firebase/firestore.h"
 #include "firebase/firestore/field_path.h"
 #include "firebase/firestore/field_value.h"
 #include "firebase/firestore/geo_point.h"
 #include "firebase/firestore/timestamp.h"
+#include "query_snapshot_transport.h"
 
 using firebase::Timestamp;
 using firebase::firestore::DocumentReference;

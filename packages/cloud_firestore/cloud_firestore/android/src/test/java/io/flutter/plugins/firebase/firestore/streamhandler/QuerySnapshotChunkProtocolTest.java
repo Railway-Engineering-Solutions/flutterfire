@@ -25,25 +25,31 @@ public class QuerySnapshotChunkProtocolTest {
       documents.add(document("projects/p/assets/" + index, payload));
     }
 
-    QuerySnapshotChunker<GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot,
-        GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> chunker =
-        new QuerySnapshotChunker<>(documents.iterator(),
-            value
-            -> value,
-            QuerySnapshotChunkProtocol::encodedMessageSize,
-            QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
+    QuerySnapshotChunker<
+            GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot,
+            GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot>
+        chunker =
+            new QuerySnapshotChunker<>(
+                documents.iterator(),
+                value -> value,
+                QuerySnapshotChunkProtocol::encodedMessageSize,
+                QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
     List<GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> received = new ArrayList<>();
 
     while (chunker.hasNext()) {
-      List<GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> chunk = chunker.nextChunk(
-          values
-          -> QuerySnapshotChunkProtocol.encodedEnvelopeSize(QuerySnapshotChunkProtocol.itemChunk(
-              42, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, values)));
-      Map<String, Object> message = QuerySnapshotChunkProtocol.itemChunk(
-          42, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, chunk);
+      List<GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> chunk =
+          chunker.nextChunk(
+              values ->
+                  QuerySnapshotChunkProtocol.encodedEnvelopeSize(
+                      QuerySnapshotChunkProtocol.itemChunk(
+                          42, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, values)));
+      Map<String, Object> message =
+          QuerySnapshotChunkProtocol.itemChunk(
+              42, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, chunk);
 
-      assertTrue(QuerySnapshotChunkProtocol.encodedEnvelopeSize(message)
-          <= QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
+      assertTrue(
+          QuerySnapshotChunkProtocol.encodedEnvelopeSize(message)
+              <= QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
       received.addAll(chunk);
     }
 
@@ -52,25 +58,32 @@ public class QuerySnapshotChunkProtocolTest {
 
   @Test
   public void oneOversizedDocumentStillProducesOneBoundedByFirestoreItemMessage() {
-    GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot document = document(
-        "projects/p/assets/large", String.join("", Collections.nCopies(131072, "abcdefgh")));
-    QuerySnapshotChunker<GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot,
-        GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> chunker =
-        new QuerySnapshotChunker<>(Collections.singletonList(document).iterator(),
-            value
-            -> value,
-            QuerySnapshotChunkProtocol::encodedMessageSize,
-            QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
+    GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot document =
+        document(
+            "projects/p/assets/large", String.join("", Collections.nCopies(131072, "abcdefgh")));
+    QuerySnapshotChunker<
+            GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot,
+            GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot>
+        chunker =
+            new QuerySnapshotChunker<>(
+                Collections.singletonList(document).iterator(),
+                value -> value,
+                QuerySnapshotChunkProtocol::encodedMessageSize,
+                QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
 
     List<GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> chunk =
-        chunker.nextChunk(values
-            -> QuerySnapshotChunkProtocol.encodedEnvelopeSize(QuerySnapshotChunkProtocol.itemChunk(
-                1, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, values)));
+        chunker.nextChunk(
+            values ->
+                QuerySnapshotChunkProtocol.encodedEnvelopeSize(
+                    QuerySnapshotChunkProtocol.itemChunk(
+                        1, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, values)));
 
     assertEquals(Collections.singletonList(document), chunk);
-    assertTrue(QuerySnapshotChunkProtocol.encodedEnvelopeSize(QuerySnapshotChunkProtocol.itemChunk(
-                   1, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, chunk))
-        < 2 * 1024 * 1024);
+    assertTrue(
+        QuerySnapshotChunkProtocol.encodedEnvelopeSize(
+                QuerySnapshotChunkProtocol.itemChunk(
+                    1, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, chunk))
+            < 2 * 1024 * 1024);
   }
 
   @Test
@@ -85,7 +98,8 @@ public class QuerySnapshotChunkProtocolTest {
       GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot document =
           document("projects/p/assets/" + index, payload);
       documents.add(document);
-      changes.add(new GeneratedAndroidFirebaseFirestore.InternalDocumentChange.Builder()
+      changes.add(
+          new GeneratedAndroidFirebaseFirestore.InternalDocumentChange.Builder()
               .setType(GeneratedAndroidFirebaseFirestore.DocumentChangeType.ADDED)
               .setDocument(document)
               .setOldIndex(-1L)
@@ -105,7 +119,8 @@ public class QuerySnapshotChunkProtocolTest {
             .build();
 
     int originalEnvelopeBytes = QuerySnapshotChunkProtocol.encodedEnvelopeSize(original);
-    assertTrue("Expected the original envelope to exceed 30 MiB, got " + originalEnvelopeBytes,
+    assertTrue(
+        "Expected the original envelope to exceed 30 MiB, got " + originalEnvelopeBytes,
         originalEnvelopeBytes > 30 * 1024 * 1024);
 
     assertBoundedChunks(documents, QuerySnapshotChunkProtocol.DOCUMENTS_KIND);
@@ -113,19 +128,23 @@ public class QuerySnapshotChunkProtocolTest {
   }
 
   private <T> void assertBoundedChunks(List<T> items, int kind) {
-    QuerySnapshotChunker<T, T> chunker = new QuerySnapshotChunker<>(items.iterator(),
-        value
-        -> value,
-        QuerySnapshotChunkProtocol::encodedMessageSize,
-        QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
+    QuerySnapshotChunker<T, T> chunker =
+        new QuerySnapshotChunker<>(
+            items.iterator(),
+            value -> value,
+            QuerySnapshotChunkProtocol::encodedMessageSize,
+            QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
     int received = 0;
     while (chunker.hasNext()) {
-      List<T> chunk = chunker.nextChunk(values
-          -> QuerySnapshotChunkProtocol.encodedEnvelopeSize(
-              QuerySnapshotChunkProtocol.itemChunk(1, kind, values)));
-      assertTrue(QuerySnapshotChunkProtocol.encodedEnvelopeSize(
-                     QuerySnapshotChunkProtocol.itemChunk(1, kind, chunk))
-          <= QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
+      List<T> chunk =
+          chunker.nextChunk(
+              values ->
+                  QuerySnapshotChunkProtocol.encodedEnvelopeSize(
+                      QuerySnapshotChunkProtocol.itemChunk(1, kind, values)));
+      assertTrue(
+          QuerySnapshotChunkProtocol.encodedEnvelopeSize(
+                  QuerySnapshotChunkProtocol.itemChunk(1, kind, chunk))
+              <= QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
       received += chunk.size();
     }
     assertEquals(items.size(), received);

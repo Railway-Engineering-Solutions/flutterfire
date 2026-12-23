@@ -19,8 +19,9 @@ import org.junit.Test;
 public class QuerySnapshotChunkerTest {
   @Test
   public void chunksItemsWithoutReordering() {
-    QuerySnapshotChunker<Integer, Integer> chunker = new QuerySnapshotChunker<>(
-        Arrays.asList(1, 2, 3).iterator(), value -> value, value -> 4, 10);
+    QuerySnapshotChunker<Integer, Integer> chunker =
+        new QuerySnapshotChunker<>(
+            Arrays.asList(1, 2, 3).iterator(), value -> value, value -> 4, 10);
 
     assertEquals(Arrays.asList(1, 2), chunker.nextChunk(this::encodedSizeWithOneByteHeader));
     assertEquals(
@@ -30,8 +31,9 @@ public class QuerySnapshotChunkerTest {
 
   @Test
   public void shrinksAChunkWhenTheExactEnvelopeExceedsTheTarget() {
-    QuerySnapshotChunker<Integer, Integer> chunker = new QuerySnapshotChunker<>(
-        Arrays.asList(1, 2, 3).iterator(), value -> value, value -> 4, 10);
+    QuerySnapshotChunker<Integer, Integer> chunker =
+        new QuerySnapshotChunker<>(
+            Arrays.asList(1, 2, 3).iterator(), value -> value, value -> 4, 10);
 
     assertEquals(
         Collections.singletonList(1), chunker.nextChunk(this::encodedSizeWithFourByteHeader));
@@ -43,8 +45,9 @@ public class QuerySnapshotChunkerTest {
 
   @Test
   public void allowsOneOversizedItemSoProgressCannotStall() {
-    QuerySnapshotChunker<Integer, Integer> chunker = new QuerySnapshotChunker<>(
-        Collections.singletonList(1).iterator(), value -> value, value -> 14, 10);
+    QuerySnapshotChunker<Integer, Integer> chunker =
+        new QuerySnapshotChunker<>(
+            Collections.singletonList(1).iterator(), value -> value, value -> 14, 10);
 
     assertEquals(Collections.singletonList(1), chunker.nextChunk(values -> 15));
     assertFalse(chunker.hasNext());
@@ -54,10 +57,14 @@ public class QuerySnapshotChunkerTest {
   public void convertsEverySourceItemExactlyOnce() {
     AtomicInteger conversions = new AtomicInteger();
     QuerySnapshotChunker<Integer, Integer> chunker =
-        new QuerySnapshotChunker<>(Arrays.asList(1, 2, 3).iterator(), value -> {
-          conversions.incrementAndGet();
-          return value;
-        }, value -> 4, 10);
+        new QuerySnapshotChunker<>(
+            Arrays.asList(1, 2, 3).iterator(),
+            value -> {
+              conversions.incrementAndGet();
+              return value;
+            },
+            value -> 4,
+            10);
 
     while (chunker.hasNext()) {
       assertTrue(chunker.nextChunk(this::encodedSizeWithFourByteHeader).size() >= 1);
@@ -68,8 +75,9 @@ public class QuerySnapshotChunkerTest {
 
   @Test
   public void emptyInputHasNoChunk() {
-    QuerySnapshotChunker<Integer, Integer> chunker = new QuerySnapshotChunker<>(
-        Collections.<Integer>emptyList().iterator(), value -> value, value -> 1, 10);
+    QuerySnapshotChunker<Integer, Integer> chunker =
+        new QuerySnapshotChunker<>(
+            Collections.<Integer>emptyList().iterator(), value -> value, value -> 1, 10);
 
     assertFalse(chunker.hasNext());
   }

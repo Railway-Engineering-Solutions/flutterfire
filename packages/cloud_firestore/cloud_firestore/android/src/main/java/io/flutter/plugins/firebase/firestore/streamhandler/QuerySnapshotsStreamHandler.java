@@ -51,16 +51,31 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
   private boolean emissionActive;
   private boolean cancelled;
 
-  public QuerySnapshotsStreamHandler(Query query, Boolean includeMetadataChanges,
-      DocumentSnapshot.ServerTimestampBehavior serverTimestampBehavior, ListenSource source,
-      Executor snapshotExecutor, QuerySnapshotDeliveries deliveries) {
-    this(query, includeMetadataChanges, serverTimestampBehavior, source, snapshotExecutor,
-        mainThreadExecutor(), deliveries);
+  public QuerySnapshotsStreamHandler(
+      Query query,
+      Boolean includeMetadataChanges,
+      DocumentSnapshot.ServerTimestampBehavior serverTimestampBehavior,
+      ListenSource source,
+      Executor snapshotExecutor,
+      QuerySnapshotDeliveries deliveries) {
+    this(
+        query,
+        includeMetadataChanges,
+        serverTimestampBehavior,
+        source,
+        snapshotExecutor,
+        mainThreadExecutor(),
+        deliveries);
   }
 
-  QuerySnapshotsStreamHandler(Query query, Boolean includeMetadataChanges,
-      DocumentSnapshot.ServerTimestampBehavior serverTimestampBehavior, ListenSource source,
-      Executor snapshotExecutor, Executor eventExecutor, QuerySnapshotDeliveries deliveries) {
+  QuerySnapshotsStreamHandler(
+      Query query,
+      Boolean includeMetadataChanges,
+      DocumentSnapshot.ServerTimestampBehavior serverTimestampBehavior,
+      ListenSource source,
+      Executor snapshotExecutor,
+      Executor eventExecutor,
+      QuerySnapshotDeliveries deliveries) {
     this.query = query;
     this.metadataChanges =
         includeMetadataChanges ? MetadataChanges.INCLUDE : MetadataChanges.EXCLUDE;
@@ -87,13 +102,15 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     optionsBuilder.setExecutor(snapshotExecutor);
 
     ListenerRegistration registration =
-        query.addSnapshotListener(optionsBuilder.build(), (querySnapshot, exception) -> {
-          if (exception != null) {
-            emitError(exception);
-          } else {
-            enqueueSnapshot(Objects.requireNonNull(querySnapshot));
-          }
-        });
+        query.addSnapshotListener(
+            optionsBuilder.build(),
+            (querySnapshot, exception) -> {
+              if (exception != null) {
+                emitError(exception);
+              } else {
+                enqueueSnapshot(Objects.requireNonNull(querySnapshot));
+              }
+            });
 
     retainListenerRegistration(registration);
   }
@@ -157,8 +174,9 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
 
     try {
       SnapshotEmission emission = new SnapshotEmission(nextSnapshotId.incrementAndGet(), pending);
-      postSuccess(QuerySnapshotChunkProtocol.start(emission.id, emission.documentCount,
-                      emission.documentChangeCount, emission.metadata),
+      postSuccess(
+          QuerySnapshotChunkProtocol.start(
+              emission.id, emission.documentCount, emission.documentChangeCount, emission.metadata),
           () -> emitNextChunk(emission));
     } catch (Exception exception) {
       emitError(exception);
@@ -173,32 +191,40 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     try {
       if (emission.documents.hasNext()) {
         List<GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> chunk =
-            emission.documents.nextChunk(values
-                -> QuerySnapshotChunkProtocol.encodedEnvelopeSize(
-                    QuerySnapshotChunkProtocol.itemChunk(
-                        emission.id, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, values)));
-        postSuccess(QuerySnapshotChunkProtocol.itemChunk(
-                        emission.id, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, chunk),
+            emission.documents.nextChunk(
+                values ->
+                    QuerySnapshotChunkProtocol.encodedEnvelopeSize(
+                        QuerySnapshotChunkProtocol.itemChunk(
+                            emission.id, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, values)));
+        postSuccess(
+            QuerySnapshotChunkProtocol.itemChunk(
+                emission.id, QuerySnapshotChunkProtocol.DOCUMENTS_KIND, chunk),
             () -> emitNextChunk(emission));
         return;
       }
 
       if (emission.documentChanges.hasNext()) {
         List<GeneratedAndroidFirebaseFirestore.InternalDocumentChange> chunk =
-            emission.documentChanges.nextChunk(values
-                -> QuerySnapshotChunkProtocol.encodedEnvelopeSize(
-                    QuerySnapshotChunkProtocol.itemChunk(
-                        emission.id, QuerySnapshotChunkProtocol.DOCUMENT_CHANGES_KIND, values)));
-        postSuccess(QuerySnapshotChunkProtocol.itemChunk(
-                        emission.id, QuerySnapshotChunkProtocol.DOCUMENT_CHANGES_KIND, chunk),
+            emission.documentChanges.nextChunk(
+                values ->
+                    QuerySnapshotChunkProtocol.encodedEnvelopeSize(
+                        QuerySnapshotChunkProtocol.itemChunk(
+                            emission.id,
+                            QuerySnapshotChunkProtocol.DOCUMENT_CHANGES_KIND,
+                            values)));
+        postSuccess(
+            QuerySnapshotChunkProtocol.itemChunk(
+                emission.id, QuerySnapshotChunkProtocol.DOCUMENT_CHANGES_KIND, chunk),
             () -> emitNextChunk(emission));
         return;
       }
 
-      postSuccess(QuerySnapshotChunkProtocol.end(emission.id), () -> {
-        finishDelivery(emission.delivery);
-        emitNextSnapshot();
-      });
+      postSuccess(
+          QuerySnapshotChunkProtocol.end(emission.id),
+          () -> {
+            finishDelivery(emission.delivery);
+            emitNextSnapshot();
+          });
     } catch (Exception exception) {
       emitError(exception);
     }
@@ -213,17 +239,18 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
       sink = eventSink;
     }
 
-    eventExecutor.execute(() -> {
-      if (isCancelled()) {
-        return;
-      }
-      try {
-        sink.success(message);
-        snapshotExecutor.execute(afterSuccess);
-      } catch (Exception exception) {
-        emitError(exception);
-      }
-    });
+    eventExecutor.execute(
+        () -> {
+          if (isCancelled()) {
+            return;
+          }
+          try {
+            sink.success(message);
+            snapshotExecutor.execute(afterSuccess);
+          } catch (Exception exception) {
+            emitError(exception);
+          }
+        });
   }
 
   private void emitError(Exception exception) {
@@ -247,10 +274,11 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     }
     if (sink != null) {
       Map<String, String> exceptionDetails = ExceptionConverter.createDetails(exception);
-      eventExecutor.execute(() -> {
-        sink.error(DEFAULT_ERROR_CODE, exception.getMessage(), exceptionDetails);
-        sink.endOfStream();
-      });
+      eventExecutor.execute(
+          () -> {
+            sink.error(DEFAULT_ERROR_CODE, exception.getMessage(), exceptionDetails);
+            sink.endOfStream();
+          });
     }
     finishUndelivered();
   }
@@ -316,10 +344,12 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     final int documentCount;
     final int documentChangeCount;
     final GeneratedAndroidFirebaseFirestore.InternalSnapshotMetadata metadata;
-    final QuerySnapshotChunker<DocumentSnapshot,
-        GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot> documents;
-    final QuerySnapshotChunker<DocumentChange,
-        GeneratedAndroidFirebaseFirestore.InternalDocumentChange> documentChanges;
+    final QuerySnapshotChunker<
+            DocumentSnapshot, GeneratedAndroidFirebaseFirestore.InternalDocumentSnapshot>
+        documents;
+    final QuerySnapshotChunker<
+            DocumentChange, GeneratedAndroidFirebaseFirestore.InternalDocumentChange>
+        documentChanges;
 
     SnapshotEmission(long id, PendingSnapshot pending) {
       QuerySnapshot snapshot = pending.snapshot;
@@ -330,16 +360,18 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
       documentCount = nativeDocuments.size();
       documentChangeCount = nativeDocumentChanges.size();
       metadata = PigeonParser.toPigeonSnapshotMetadata(snapshot.getMetadata());
-      documents = new QuerySnapshotChunker<>(nativeDocuments.iterator(),
-          value
-          -> PigeonParser.toPigeonDocumentSnapshot(value, serverTimestampBehavior),
-          QuerySnapshotChunkProtocol::encodedMessageSize,
-          QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
-      documentChanges = new QuerySnapshotChunker<>(nativeDocumentChanges.iterator(),
-          value
-          -> PigeonParser.toPigeonDocumentChange(value, serverTimestampBehavior),
-          QuerySnapshotChunkProtocol::encodedMessageSize,
-          QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
+      documents =
+          new QuerySnapshotChunker<>(
+              nativeDocuments.iterator(),
+              value -> PigeonParser.toPigeonDocumentSnapshot(value, serverTimestampBehavior),
+              QuerySnapshotChunkProtocol::encodedMessageSize,
+              QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
+      documentChanges =
+          new QuerySnapshotChunker<>(
+              nativeDocumentChanges.iterator(),
+              value -> PigeonParser.toPigeonDocumentChange(value, serverTimestampBehavior),
+              QuerySnapshotChunkProtocol::encodedMessageSize,
+              QuerySnapshotChunkProtocol.MAX_ENCODED_ENVELOPE_BYTES);
     }
   }
 }

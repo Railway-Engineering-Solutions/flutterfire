@@ -40,7 +40,10 @@ final class QuerySnapshotChunkProtocol {
 
   private QuerySnapshotChunkProtocol() {}
 
-  static Map<String, Object> start(long snapshotId, int documentCount, int documentChangeCount,
+  static Map<String, Object> start(
+      long snapshotId,
+      int documentCount,
+      int documentChangeCount,
       GeneratedAndroidFirebaseFirestore.InternalSnapshotMetadata metadata) {
     Map<String, Object> message = base(snapshotId, START_KIND);
     message.put(PAYLOAD_KEY, metadata);
