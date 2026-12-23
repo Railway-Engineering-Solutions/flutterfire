@@ -24,9 +24,12 @@ import io.flutter.plugins.firebase.firestore.GeneratedAndroidFirebaseFirestore;
 import io.flutter.plugins.firebase.firestore.utils.ExceptionConverter;
 import io.flutter.plugins.firebase.firestore.utils.PigeonParser;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -40,22 +43,24 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
   ListenSource source;
   Executor snapshotExecutor;
   private final Executor eventExecutor;
+  private final QuerySnapshotDeliveries deliveries;
   private final AtomicLong nextSnapshotId = new AtomicLong();
-  private final ArrayDeque<QuerySnapshot> pendingSnapshots = new ArrayDeque<>();
+  private final ArrayDeque<PendingSnapshot> pendingSnapshots = new ArrayDeque<>();
+  private final Set<Object> undelivered = new HashSet<>();
   private EventSink eventSink;
   private boolean emissionActive;
   private boolean cancelled;
 
   public QuerySnapshotsStreamHandler(Query query, Boolean includeMetadataChanges,
       DocumentSnapshot.ServerTimestampBehavior serverTimestampBehavior, ListenSource source,
-      Executor snapshotExecutor) {
+      Executor snapshotExecutor, QuerySnapshotDeliveries deliveries) {
     this(query, includeMetadataChanges, serverTimestampBehavior, source, snapshotExecutor,
-        mainThreadExecutor());
+        mainThreadExecutor(), deliveries);
   }
 
   QuerySnapshotsStreamHandler(Query query, Boolean includeMetadataChanges,
       DocumentSnapshot.ServerTimestampBehavior serverTimestampBehavior, ListenSource source,
-      Executor snapshotExecutor, Executor eventExecutor) {
+      Executor snapshotExecutor, Executor eventExecutor, QuerySnapshotDeliveries deliveries) {
     this.query = query;
     this.metadataChanges =
         includeMetadataChanges ? MetadataChanges.INCLUDE : MetadataChanges.EXCLUDE;
@@ -63,6 +68,7 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     this.source = source;
     this.snapshotExecutor = snapshotExecutor;
     this.eventExecutor = eventExecutor;
+    this.deliveries = deliveries;
   }
 
   @Override
@@ -73,6 +79,7 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
       pendingSnapshots.clear();
       eventSink = events;
     }
+    finishUndelivered();
 
     SnapshotListenOptions.Builder optionsBuilder = new SnapshotListenOptions.Builder();
     optionsBuilder.setMetadataChanges(metadataChanges);
@@ -121,7 +128,9 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
       if (cancelled) {
         return;
       }
-      pendingSnapshots.addLast(snapshot);
+      Object delivery = deliveries.begin();
+      undelivered.add(delivery);
+      pendingSnapshots.addLast(new PendingSnapshot(snapshot, delivery));
       shouldStart = !emissionActive;
       if (shouldStart) {
         emissionActive = true;
@@ -134,20 +143,20 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
   }
 
   private void emitNextSnapshot() {
-    QuerySnapshot snapshot;
+    PendingSnapshot pending;
     synchronized (this) {
       if (cancelled) {
         return;
       }
-      snapshot = pendingSnapshots.pollFirst();
-      if (snapshot == null) {
+      pending = pendingSnapshots.pollFirst();
+      if (pending == null) {
         emissionActive = false;
         return;
       }
     }
 
     try {
-      SnapshotEmission emission = new SnapshotEmission(nextSnapshotId.incrementAndGet(), snapshot);
+      SnapshotEmission emission = new SnapshotEmission(nextSnapshotId.incrementAndGet(), pending);
       postSuccess(QuerySnapshotChunkProtocol.start(emission.id, emission.documentCount,
                       emission.documentChangeCount, emission.metadata),
           () -> emitNextChunk(emission));
@@ -186,7 +195,10 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
         return;
       }
 
-      postSuccess(QuerySnapshotChunkProtocol.end(emission.id), this::emitNextSnapshot);
+      postSuccess(QuerySnapshotChunkProtocol.end(emission.id), () -> {
+        finishDelivery(emission.delivery);
+        emitNextSnapshot();
+      });
     } catch (Exception exception) {
       emitError(exception);
     }
@@ -233,15 +245,33 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     if (registration != null) {
       registration.remove();
     }
-    if (sink == null) {
-      return;
+    if (sink != null) {
+      Map<String, String> exceptionDetails = ExceptionConverter.createDetails(exception);
+      eventExecutor.execute(() -> {
+        sink.error(DEFAULT_ERROR_CODE, exception.getMessage(), exceptionDetails);
+        sink.endOfStream();
+      });
     }
+    finishUndelivered();
+  }
 
-    Map<String, String> exceptionDetails = ExceptionConverter.createDetails(exception);
-    eventExecutor.execute(() -> {
-      sink.error(DEFAULT_ERROR_CODE, exception.getMessage(), exceptionDetails);
-      sink.endOfStream();
-    });
+  private void finishDelivery(Object delivery) {
+    synchronized (this) {
+      undelivered.remove(delivery);
+    }
+    deliveries.finish(delivery);
+  }
+
+  // Nothing more will be sent for these, so nothing may keep waiting for them.
+  private void finishUndelivered() {
+    List<Object> dropped;
+    synchronized (this) {
+      dropped = new ArrayList<>(undelivered);
+      undelivered.clear();
+    }
+    for (Object delivery : dropped) {
+      deliveries.finish(delivery);
+    }
   }
 
   private synchronized boolean isCancelled() {
@@ -262,6 +292,7 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     if (registration != null) {
       registration.remove();
     }
+    finishUndelivered();
   }
 
   private static Executor mainThreadExecutor() {
@@ -269,8 +300,19 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     return command -> mainHandler.post(command);
   }
 
+  private static final class PendingSnapshot {
+    final QuerySnapshot snapshot;
+    final Object delivery;
+
+    PendingSnapshot(QuerySnapshot snapshot, Object delivery) {
+      this.snapshot = snapshot;
+      this.delivery = delivery;
+    }
+  }
+
   private final class SnapshotEmission {
     final long id;
+    final Object delivery;
     final int documentCount;
     final int documentChangeCount;
     final GeneratedAndroidFirebaseFirestore.InternalSnapshotMetadata metadata;
@@ -279,8 +321,10 @@ public class QuerySnapshotsStreamHandler implements StreamHandler {
     final QuerySnapshotChunker<DocumentChange,
         GeneratedAndroidFirebaseFirestore.InternalDocumentChange> documentChanges;
 
-    SnapshotEmission(long id, QuerySnapshot snapshot) {
+    SnapshotEmission(long id, PendingSnapshot pending) {
+      QuerySnapshot snapshot = pending.snapshot;
       this.id = id;
+      delivery = pending.delivery;
       List<DocumentSnapshot> nativeDocuments = snapshot.getDocuments();
       List<DocumentChange> nativeDocumentChanges = snapshot.getDocumentChanges();
       documentCount = nativeDocuments.size();

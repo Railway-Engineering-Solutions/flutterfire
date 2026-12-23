@@ -58,7 +58,8 @@ public class QuerySnapshotsStreamHandlerTest {
     when(change.getNewIndex()).thenReturn(0);
     QuerySnapshotsStreamHandler handler =
         new QuerySnapshotsStreamHandler(query, false, DocumentSnapshot.ServerTimestampBehavior.NONE,
-            ListenSource.DEFAULT, Runnable::run, Runnable::run);
+            ListenSource.DEFAULT, Runnable::run, Runnable::run,
+            new QuerySnapshotDeliveries());
     RecordingEventSink sink = new RecordingEventSink();
     handler.emitSnapshotForTesting(snapshot, sink);
 
@@ -82,7 +83,8 @@ public class QuerySnapshotsStreamHandlerTest {
     QuerySnapshot snapshot = emptySnapshot();
     ManualExecutor executor = new ManualExecutor();
     QuerySnapshotsStreamHandler handler = new QuerySnapshotsStreamHandler(query, false,
-        DocumentSnapshot.ServerTimestampBehavior.NONE, ListenSource.DEFAULT, executor, executor);
+        DocumentSnapshot.ServerTimestampBehavior.NONE, ListenSource.DEFAULT, executor, executor,
+        new QuerySnapshotDeliveries());
     RecordingEventSink sink = new RecordingEventSink();
 
     handler.emitSnapshotForTesting(snapshot, sink);
@@ -104,7 +106,8 @@ public class QuerySnapshotsStreamHandlerTest {
   public void cancellationDropsQueuedSnapshotMessages() {
     ManualExecutor executor = new ManualExecutor();
     QuerySnapshotsStreamHandler handler = new QuerySnapshotsStreamHandler(mock(Query.class), false,
-        DocumentSnapshot.ServerTimestampBehavior.NONE, ListenSource.DEFAULT, executor, executor);
+        DocumentSnapshot.ServerTimestampBehavior.NONE, ListenSource.DEFAULT, executor, executor,
+        new QuerySnapshotDeliveries());
     RecordingEventSink sink = new RecordingEventSink();
 
     handler.emitSnapshotForTesting(emptySnapshot(), sink);
@@ -115,11 +118,49 @@ public class QuerySnapshotsStreamHandlerTest {
   }
 
   @Test
+  public void inSyncEventFollowsTheWholeSnapshot() {
+    ManualExecutor executor = new ManualExecutor();
+    QuerySnapshotDeliveries deliveries = new QuerySnapshotDeliveries();
+    QuerySnapshotsStreamHandler handler = new QuerySnapshotsStreamHandler(mock(Query.class), false,
+        DocumentSnapshot.ServerTimestampBehavior.NONE, ListenSource.DEFAULT, executor, executor,
+        deliveries);
+    RecordingEventSink sink = new RecordingEventSink();
+
+    handler.emitSnapshotForTesting(emptySnapshot(), sink);
+    deliveries.afterInFlight(() -> sink.success("sync"));
+    executor.runAll();
+
+    assertEquals(3, sink.events.size());
+    assertEquals(QuerySnapshotChunkProtocol.END_KIND, kind(sink.events.get(1)));
+    assertEquals("sync", sink.events.get(2));
+  }
+
+  @Test
+  public void cancellationReleasesWaitingInSyncEvents() {
+    ManualExecutor executor = new ManualExecutor();
+    QuerySnapshotDeliveries deliveries = new QuerySnapshotDeliveries();
+    QuerySnapshotsStreamHandler handler = new QuerySnapshotsStreamHandler(mock(Query.class), false,
+        DocumentSnapshot.ServerTimestampBehavior.NONE, ListenSource.DEFAULT, executor, executor,
+        deliveries);
+    RecordingEventSink sink = new RecordingEventSink();
+    RecordingEventSink syncSink = new RecordingEventSink();
+
+    handler.emitSnapshotForTesting(emptySnapshot(), sink);
+    handler.emitSnapshotForTesting(emptySnapshot(), sink);
+    deliveries.afterInFlight(() -> syncSink.success("sync"));
+    assertTrue(syncSink.events.isEmpty());
+
+    handler.onCancel(null);
+
+    assertEquals(Collections.singletonList("sync"), syncSink.events);
+  }
+
+  @Test
   public void registrationReturnedAfterCancellationIsRemoved() {
     ListenerRegistration registration = mock(ListenerRegistration.class);
     QuerySnapshotsStreamHandler handler = new QuerySnapshotsStreamHandler(mock(Query.class), false,
         DocumentSnapshot.ServerTimestampBehavior.NONE, ListenSource.DEFAULT, Runnable::run,
-        Runnable::run);
+        Runnable::run, new QuerySnapshotDeliveries());
 
     handler.onCancel(null);
     handler.retainListenerRegistration(registration);

@@ -1,6 +1,7 @@
 ## Unreleased (Trax fork)
 
  - **FIX**(firestore,android): chunk large query snapshots across bounded platform-channel envelopes.
+ - **FIX**(firestore,android): keep `snapshotsInSync` events behind the chunked query snapshots they follow.
 
 ## 7.3.0
 
