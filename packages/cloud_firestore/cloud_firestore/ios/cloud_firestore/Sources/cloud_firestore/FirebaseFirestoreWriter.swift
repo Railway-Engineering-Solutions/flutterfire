@@ -187,9 +187,10 @@ class FirebaseFirestoreWriter: FlutterStandardWriter {
 
   private final func writeNumber(_ number: NSNumber) {
     // Only a floating-point number can be NaN or infinite. Reading the type
-    // code avoids formatting every number to look for "nan".
+    // code avoids formatting every number to look for "nan". 0x64 is "d"
+    // (double) and 0x66 is "f" (float).
     let type = number.objCType.pointee
-    if type == 0x64 /* d */ || type == 0x66 /* f */ {
+    if type == 0x64 || type == 0x66 {
       let double = number.doubleValue
       if double.isNaN {
         writeByte(FirestoreDataType.nan.rawValue)
