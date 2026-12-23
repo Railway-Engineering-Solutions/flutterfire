@@ -18,6 +18,7 @@
 #include "firebase/firestore/field_value.h"
 #include "firebase/firestore/geo_point.h"
 #include "firebase/firestore/timestamp.h"
+#include "query_snapshot_transport.h"
 
 using firebase::Timestamp;
 using firebase::firestore::DocumentReference;
@@ -42,7 +43,10 @@ void cloud_firestore_windows::FirestoreCodec::WriteValue(
   if (std::holds_alternative<CustomEncodableValue>(value)) {
     const CustomEncodableValue& custom_value =
         std::get<CustomEncodableValue>(value);
-    if (custom_value.type() == typeid(Timestamp)) {
+    if (custom_value.type() == typeid(SharedQueryValue)) {
+      // Re-enter the Pigeon serializer with the original typed value.
+      WriteValue(*std::any_cast<const SharedQueryValue&>(custom_value), stream);
+    } else if (custom_value.type() == typeid(Timestamp)) {
       const Timestamp& timestamp = std::any_cast<Timestamp>(custom_value);
       stream->WriteByte(DATA_TYPE_TIMESTAMP);
       stream->WriteInt64(timestamp.seconds());

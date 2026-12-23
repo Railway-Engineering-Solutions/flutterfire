@@ -38,7 +38,9 @@
 #include "firebase/firestore/filter.h"
 #include "firebase/log.h"
 #include "firebase_core/firebase_core_plugin_c_api.h"
+#include "include/cloud_firestore/query_snapshot_observer.h"
 #include "messages.g.h"
+#include "query_snapshot_transport.h"
 
 using namespace firebase::firestore;
 using firebase::App;
@@ -641,9 +643,10 @@ flutter::EncodableList ParseDocumentSnapshots(
     DocumentSnapshot::ServerTimestampBehavior serverTimestampBehavior) {
   flutter::EncodableList pigeonDocumentSnapshot = flutter::EncodableList();
 
+  pigeonDocumentSnapshot.reserve(documents.size());
   for (const auto& document : documents) {
-    pigeonDocumentSnapshot.push_back(CustomEncodableValue(
-        ParseDocumentSnapshot(document, serverTimestampBehavior)));
+    pigeonDocumentSnapshot.push_back(ShareQueryValue(CustomEncodableValue(
+        ParseDocumentSnapshot(document, serverTimestampBehavior))));
   }
   return pigeonDocumentSnapshot;
 }
@@ -674,27 +677,33 @@ InternalDocumentChange ParseDocumentChange(
 }
 
 flutter::EncodableList ParseDocumentChanges(
-    std::vector<firebase::firestore::DocumentChange> document_changes,
+    const std::vector<firebase::firestore::DocumentChange>& document_changes,
     DocumentSnapshot::ServerTimestampBehavior serverTimestampBehavior) {
   flutter::EncodableList pigeonDocumentChanges = flutter::EncodableList();
+  pigeonDocumentChanges.reserve(document_changes.size());
   for (const auto& document_change : document_changes) {
-    pigeonDocumentChanges.push_back(CustomEncodableValue(
-        ParseDocumentChange(document_change, serverTimestampBehavior)));
+    pigeonDocumentChanges.push_back(ShareQueryValue(CustomEncodableValue(
+        ParseDocumentChange(document_change, serverTimestampBehavior))));
   }
   return pigeonDocumentChanges;
 }
 
-InternalQuerySnapshot ParseQuerySnapshot(
+ErrorOr<InternalQuerySnapshot> ParseQuerySnapshot(
     const firebase::firestore::QuerySnapshot* query_snapshot,
-    DocumentSnapshot::ServerTimestampBehavior serverTimestampBehavior) {
-  InternalQuerySnapshot pigeonQuerySnapshot = InternalQuerySnapshot(
-      ParseDocumentSnapshots(query_snapshot->documents(),
-                             serverTimestampBehavior),
-      ParseDocumentChanges(query_snapshot->DocumentChanges(),
-                           serverTimestampBehavior),
-      ParseSnapshotMetadata(query_snapshot->metadata()));
-
-  return pigeonQuerySnapshot;
+    DocumentSnapshot::ServerTimestampBehavior serverTimestampBehavior,
+    const char* label = nullptr) {
+  try {
+    const auto changes = query_snapshot->DocumentChanges();
+    RecordQuery(label, false, query_snapshot->size(), changes.size());
+    return InternalQuerySnapshot(
+        ParseDocumentSnapshots(query_snapshot->documents(),
+                               serverTimestampBehavior),
+        ParseDocumentChanges(changes, serverTimestampBehavior),
+        ParseSnapshotMetadata(query_snapshot->metadata()));
+  } catch (const std::bad_alloc&) {
+    return FlutterError("resource-exhausted",
+                        "Insufficient memory for query snapshot");
+  }
 }
 
 std::vector<firebase::firestore::FieldValue> ConvertToFieldValueList(
@@ -2026,7 +2035,7 @@ void CloudFirestorePlugin::QueryGet(
   Future<firebase::firestore::QuerySnapshot> future = query.Get(source);
 
   future.OnCompletion(
-      [result, options](
+      [result, options, label = QueryLabel(path)](
           const Future<firebase::firestore::QuerySnapshot>& completed_future) {
         if (completed_future.error() == firebase::firestore::kErrorOk) {
           const firebase::firestore::QuerySnapshot* querySnapshot =
@@ -2035,7 +2044,8 @@ void CloudFirestorePlugin::QueryGet(
               result,
               ParseQuerySnapshot(querySnapshot,
                                  GetServerTimestampBehaviorFromPigeon(
-                                     options.server_timestamp_behavior())));
+                                     options.server_timestamp_behavior()),
+                                 label));
         } else {
           ReplyOnPlatformThread<InternalQuerySnapshot>(
               result, CloudFirestorePlugin::ParseError(completed_future));
@@ -2204,9 +2214,14 @@ class QuerySnapshotStreamHandler
     : public flutter::StreamHandler<flutter::EncodableValue> {
  public:
   QuerySnapshotStreamHandler(
-      std::unique_ptr<Query> query, bool includeMetadataChanges,
+      flutter::BinaryMessenger* messenger, std::string channel,
+      const char* label, std::unique_ptr<Query> query,
+      bool includeMetadataChanges,
       firebase::firestore::DocumentSnapshot::ServerTimestampBehavior
           serverTimestampBehavior) {
+    messenger_ = messenger;
+    channel_ = std::move(channel);
+    label_ = label;
     query_ = std::move(query);
     includeMetadataChanges_ = includeMetadataChanges;
     serverTimestampBehavior_ = serverTimestampBehavior;
@@ -2225,28 +2240,55 @@ class QuerySnapshotStreamHandler
     events_state_->events = std::move(events);
     events.reset();
 
+    // Resolve the codec cache on the platform thread. The serializer itself
+    // is stateless, so Firebase's callback can encode before dispatch.
+    const auto* codec = &flutter::StandardMethodCodec::GetInstance(
+        &FirebaseFirestoreHostApiCodecSerializer::GetInstance());
     listener_ = query_->AddSnapshotListener(
         metadataChanges,
-        [events_state = events_state_,
+        [events_state = events_state_, messenger = messenger_,
+         channel = channel_, label = label_, codec,
          serverTimestampBehavior = serverTimestampBehavior_,
          metadataChanges](const firebase::firestore::QuerySnapshot& snapshot,
                           firebase::firestore::Error error,
                           const std::string& errorMessage) mutable {
           if (error == firebase::firestore::kErrorOk) {
-            // Emit the Pigeon object directly so the Pigeon-aware codec on
-            // the EventChannel serializes it end-to-end. Pigeon 26 no longer
-            // flattens nested types, so sending a raw list here would cause
-            // the Dart side to receive a List<Object?> it can no longer
-            // decode into InternalQuerySnapshot.
-            SendSuccessOnPlatformThread(
-                events_state,
-                CustomEncodableValue(InternalQuerySnapshot(
-                    ParseDocumentSnapshots(snapshot.documents(),
-                                           serverTimestampBehavior),
-                    ParseDocumentChanges(
-                        snapshot.DocumentChanges(metadataChanges),
-                        serverTimestampBehavior),
-                    ParseSnapshotMetadata(snapshot.metadata()))));
+            static std::atomic<int64_t> next_id{0};
+            try {
+              const auto changes = snapshot.DocumentChanges(metadataChanges);
+              RecordQuery(label, true, snapshot.size(), changes.size());
+              auto encoded =
+                  std::make_shared<QuerySnapshotEnvelopes>(EncodeQueryDelta(
+                      *codec, ++next_id,
+                      ParseSnapshotMetadata(snapshot.metadata()),
+                      snapshot.documents(), changes,
+                      [serverTimestampBehavior](const auto& change) {
+                        return ParseDocumentChange(change,
+                                                   serverTimestampBehavior);
+                      }));
+              RecordQuery(label, true, snapshot.size(), changes.size(),
+                          encoded->bytes);
+              // Post the whole sequence together. OnCancel closes this exact
+              // sink generation, including any late callback from a re-listen.
+              PlatformThreadDispatcher::GetInstance().Post(
+                  [events_state, messenger, channel, encoded]() {
+                    std::lock_guard<std::mutex> lock(events_state->mutex);
+                    if (!events_state->active || !events_state->events) return;
+                    for (const auto& wire : encoded->events) {
+                      messenger->Send(channel, wire->data(), wire->size());
+                    }
+                  });
+            } catch (const std::bad_alloc&) {
+              // No partial delta has been sent. A later delta would require
+              // this one, so terminate the stream and let the caller re-listen.
+              EncodableMap details;
+              details[EncodableValue("code")] =
+                  EncodableValue("resource-exhausted");
+              SendErrorOnPlatformThread(
+                  events_state, "firebase_firestore",
+                  "Insufficient memory for query snapshot",
+                  EncodableValue(details), true);
+            }
           } else {
             EncodableMap details;
             details[EncodableValue("code")] =
@@ -2269,6 +2311,9 @@ class QuerySnapshotStreamHandler
   }
 
  private:
+  flutter::BinaryMessenger* messenger_;
+  std::string channel_;
+  const char* label_;
   ListenerRegistration listener_;
   std::unique_ptr<Query> query_;
   std::shared_ptr<EventSinkState> events_state_;
@@ -2301,16 +2346,16 @@ void CloudFirestorePlugin::QuerySnapshot(
     return;
   }
 
-  auto query_snapshot_handler = std::make_unique<QuerySnapshotStreamHandler>(
-      std::move(query_ptr), include_metadata_changes,
+  const std::string prefix = "plugins.flutter.io/firebase_firestore/query/";
+  static std::atomic<int64_t> next_listener{0};
+  const auto id = std::to_string(++next_listener);
+  auto handler = std::make_unique<QuerySnapshotStreamHandler>(
+      messenger_, prefix + id, QueryLabel(path), std::move(query_ptr),
+      include_metadata_changes,
       GetServerTimestampBehaviorFromPigeon(
           options.server_timestamp_behavior()));
-
-  std::string channelName = RegisterEventChannel(
-      messenger_, "plugins.flutter.io/firebase_firestore/query/",
-      std::move(query_snapshot_handler));
-
-  result(channelName);
+  RegisterEventChannelWithUUID(messenger_, prefix, id, std::move(handler));
+  result(id);
 }
 
 class DocumentSnapshotStreamHandler

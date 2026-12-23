@@ -19,18 +19,22 @@ public class SnapshotsInSyncStreamHandler implements StreamHandler {
   ListenerRegistration listenerRegistration;
   FirebaseFirestore firestore;
   private final Executor snapshotExecutor;
+  private final QuerySnapshotDeliveries deliveries;
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-  public SnapshotsInSyncStreamHandler(FirebaseFirestore firestore, Executor snapshotExecutor) {
+  public SnapshotsInSyncStreamHandler(
+      FirebaseFirestore firestore, Executor snapshotExecutor, QuerySnapshotDeliveries deliveries) {
     this.firestore = firestore;
     this.snapshotExecutor = snapshotExecutor;
+    this.deliveries = deliveries;
   }
 
   @Override
   public void onListen(Object arguments, EventSink events) {
     listenerRegistration =
         firestore.addSnapshotsInSyncListener(
-            snapshotExecutor, () -> mainHandler.post(() -> events.success(null)));
+            snapshotExecutor,
+            () -> deliveries.afterInFlight(() -> mainHandler.post(() -> events.success(null))));
   }
 
   @Override

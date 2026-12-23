@@ -49,6 +49,7 @@ import io.flutter.plugins.firebase.core.FlutterFirebasePluginRegistry;
 import io.flutter.plugins.firebase.firestore.streamhandler.DocumentSnapshotsStreamHandler;
 import io.flutter.plugins.firebase.firestore.streamhandler.LoadBundleStreamHandler;
 import io.flutter.plugins.firebase.firestore.streamhandler.OnTransactionResultListener;
+import io.flutter.plugins.firebase.firestore.streamhandler.QuerySnapshotDeliveries;
 import io.flutter.plugins.firebase.firestore.streamhandler.QuerySnapshotsStreamHandler;
 import io.flutter.plugins.firebase.firestore.streamhandler.SnapshotsInSyncStreamHandler;
 import io.flutter.plugins.firebase.firestore.streamhandler.TransactionStreamHandler;
@@ -96,6 +97,7 @@ public class FlutterFirebaseFirestorePlugin
   private final Map<String, StreamHandler> streamHandlers = new HashMap<>();
   private final Map<String, OnTransactionResultListener> transactionHandlers = new HashMap<>();
   private final Map<String, ExecutorService> snapshotDeliveryExecutors = new ConcurrentHashMap<>();
+  private final Map<String, QuerySnapshotDeliveries> snapshotDeliveries = new ConcurrentHashMap<>();
 
   // Used in the decoder to know which ServerTimestampBehavior to use
   public static final Map<Integer, DocumentSnapshot.ServerTimestampBehavior>
@@ -390,6 +392,12 @@ public class FlutterFirebaseFirestorePlugin
             new ThreadPoolExecutor(0, 1, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>()));
   }
 
+  private QuerySnapshotDeliveries snapshotDeliveries(
+      GeneratedAndroidFirebaseFirestore.FirestorePigeonFirebaseApp app) {
+    String key = app.getAppName() + "|" + app.getDatabaseURL();
+    return snapshotDeliveries.computeIfAbsent(key, ignored -> new QuerySnapshotDeliveries());
+  }
+
   @Override
   public void loadBundle(
       @NonNull GeneratedAndroidFirebaseFirestore.FirestorePigeonFirebaseApp app,
@@ -594,7 +602,8 @@ public class FlutterFirebaseFirestorePlugin
     result.success(
         registerEventChannel(
             METHOD_CHANNEL_NAME + "/snapshotsInSync",
-            new SnapshotsInSyncStreamHandler(firestore, snapshotDeliveryExecutor(app))));
+            new SnapshotsInSyncStreamHandler(
+                firestore, snapshotDeliveryExecutor(app), snapshotDeliveries(app))));
   }
 
   @Override
@@ -1050,7 +1059,8 @@ public class FlutterFirebaseFirestorePlugin
                 PigeonParser.parsePigeonServerTimestampBehavior(
                     options.getServerTimestampBehavior()),
                 PigeonParser.parseListenSource(source),
-                snapshotDeliveryExecutor(app))));
+                snapshotDeliveryExecutor(app),
+                snapshotDeliveries(app))));
   }
 
   @Override
